@@ -201,7 +201,7 @@ def to_float(v):
 # 시세 캐시: 같은 값을 짧은 시간(45초) 재사용해 야후·네이버 요청을 줄입니다.
 _QCACHE = {}
 _QLOCK = threading.Lock()
-QUOTE_TTL = 90
+QUOTE_TTL = 15
 
 
 def _cache_get(key):
@@ -449,7 +449,7 @@ def build_market():
 # 시장 데이터 전체를 짧게 캐시 (여러 명이 거의 동시에 들어와도 외부 재조회 없이 즉시 응답)
 _MKT = {"t": 0.0, "v": None}
 _MKTLOCK = threading.Lock()
-MARKET_TTL = 30
+MARKET_TTL = 10
 
 
 def build_market_cached():
@@ -1754,7 +1754,7 @@ document.querySelectorAll(".tab").forEach(t=>{ t.onclick=()=>{
   $("#member-bar").style.display = (curTab==="market") ? "none" : "flex";
   refresh(); }; });
 // 화면을 숨기거나(폰에서 다른 앱으로 전환) 창을 닫기 직전에도 밀린 저장을 마무리
-document.addEventListener("visibilitychange",()=>{ if(document.hidden) flushSaves(); });
+document.addEventListener("visibilitychange",()=>{ if(document.hidden) flushSaves(); else if(curTab==="market"||curTab==="asset") refresh(true); });
 window.addEventListener("pagehide", flushSaves);
 window.addEventListener("beforeunload", flushSaves);
 // 현재 보기 범위에 속한 가족 목록 / 합산(읽기전용)인지
@@ -1918,7 +1918,7 @@ async function init(){
   await Promise.all([loadHoldings(),loadNetworth(),loadLedger(),loadManual(),ensureLive()]).catch(()=>{});
   await restoreServerIfLost();
   await loadMarket().catch(e=>showErr("시장 데이터를 불러오지 못했어요. ("+e+")"));
-  setInterval(()=>{ if(curTab==="market"||curTab==="asset") refresh(true); }, 60000);
+  setInterval(()=>{ if(curTab==="market"||curTab==="asset") refresh(true); }, 15000);
 }
 init();
 </script>
