@@ -284,7 +284,16 @@ def get_yahoo(symbol):
         data = json.loads(http_get(url))
         meta = data["chart"]["result"][0]["meta"]
         price = to_float(meta.get("regularMarketPrice"))
-        prev = to_float(meta.get("chartPreviousClose") or meta.get("previousClose"))
+        # 전날 종가: range=5d의 chartPreviousClose는 '5일 전' 값이라 등락률이 틀어짐 → 일봉 종가에서 직전 날 값을 씀
+        prev = None
+        try:
+            closes = [c for c in data["chart"]["result"][0]["indicators"]["quote"][0]["close"] if c is not None]
+            if len(closes) >= 2:
+                prev = to_float(closes[-2])
+        except Exception:
+            pass
+        if prev is None:
+            prev = to_float(meta.get("previousClose") or meta.get("chartPreviousClose"))
         if price is None:
             return None
         change = pct = None
@@ -297,6 +306,31 @@ def get_yahoo(symbol):
         return res
     except Exception:
         return None
+
+
+def get_naver_kr(code):
+    """국내 주식·ETF 실시간 시세(네이버). 넥스트레이드(오전 8시~저녁 8시) 시간외 가격까지 반영돼 증권사 앱과 맞음."""
+    hit = _cache_get("n:" + code)
+    if hit is not None:
+        return hit
+    try:
+        d = json.loads(http_get("https://m.stock.naver.com/api/stock/%s/basic" % code))
+        price = to_float(d.get("closePrice"))
+        if price is None:
+            return None
+        chg = to_float(d.get("compareToPreviousClosePrice"))
+        prev = (price - chg) if chg is not None else None
+        pct = to_float(d.get("fluctuationsRatio"))
+        res = {"price": price, "prev": prev, "change": chg, "pct": pct, "currency": "KRW"}
+        _cache_set("n:" + code, res)
+        return res
+    except Exception:
+        return None
+
+
+def get_kr_stock(code, sym):
+    """네이버 우선, 실패하면 야후로 대신."""
+    return get_naver_kr(code) or get_yahoo(sym)
 
 
 def get_krx_gold():
@@ -489,6 +523,8 @@ def compute_portfolio():
         sym, _cur = market_symbol(h)
         if sym == "GOLD":
             thunks["h:%d" % i] = get_krx_gold
+        elif sym and h.get("market") in ("코스피", "코스닥"):
+            thunks["h:%d" % i] = (lambda s=sym, c=(h.get("code") or "").strip(): get_kr_stock(c, s))
         elif sym:
             thunks["h:%d" % i] = (lambda s=sym: get_yahoo(s))
     r = parallel(thunks)
@@ -505,9 +541,12 @@ def compute_portfolio():
         avg = to_float(h.get("avg")) or 0
         val = price * qty if price is not None else None
         cost = avg * qty
+        fx_buy = to_float(h.get("fx"))       # 산 날 환율(선택). 있으면 원금을 그 환율로 계산 → 증권사 원화손익과 맞음
+        if fx_buy is not None and fx_buy <= 0:
+            fx_buy = None
         if cur == "USD" and usdkrw:
             val_krw = val * usdkrw if val is not None else None
-            cost_krw = cost * usdkrw
+            cost_krw = cost * (fx_buy or usdkrw)
         else:
             val_krw = val
             cost_krw = cost
@@ -521,7 +560,7 @@ def compute_portfolio():
                      "member": h.get("member") or "공용",
                      "account": h.get("account") or "기타",
                      "market": h.get("market"), "code": h.get("code"),
-                     "qty": qty, "avg": avg, "currency": cur, "price": price,
+                     "qty": qty, "avg": avg, "fx": fx_buy, "currency": cur, "price": price,
                      "val": val, "val_krw": val_krw, "cost_krw": cost_krw,
                      "pl": pl, "plpct": plpct, "pl_krw": pl_krw})
     return {"rows": rows, "usdkrw": usdkrw, "total_krw": total_krw,
@@ -887,6 +926,7 @@ PAGE = r"""<!doctype html>
       <div class="fld"><label>종목코드/티커</label><input id="s-code" placeholder="예: 005930" size="9"></div>
       <div class="fld"><label>수량</label><input id="s-qty" data-comma placeholder="10" size="6"></div>
       <div class="fld"><label>평균매입가</label><input id="s-avg" data-comma placeholder="70000" size="8"></div>
+      <div class="fld" id="s-fx-wrap" style="display:none"><label>산 날 환율 (선택)</label><input id="s-fx" data-comma placeholder="예: 1350" size="6"></div>
       <button class="btn" id="s-add">＋ 추가</button>
     </div>
     <div class="hint">코스피/코스닥은 <b>종목코드 6자리</b>(삼성전자 005930), 미국주식은 <b>티커</b>(AAPL),
@@ -1299,10 +1339,10 @@ async function loadAsset(){
     gr.forEach(({r,i})=>{
       const usd=r.currency==="USD"; const unit=usd?"$":"₩"; const dp=usd?2:0; const c=cls(r.pl);
       html+=`<tr data-i="${i}"><td class="l"><b>${r.name||"-"}</b> <span style="color:#6b7484;font-size:12px">${r.market} ${r.code}</span></td>
-        <td class="c-qty" data-label="수량">${fmt(r.qty,0)}</td><td class="c-avg" data-label="평균가">${unit}${fmt(r.avg,dp)}</td>
+        <td class="c-qty" data-label="수량">${fmt(r.qty,0)}</td><td class="c-avg" data-label="평균가">${unit}${fmt(r.avg,dp)}${usd&&r.fx?`<div style="font-size:11px;color:#6b7484">산 날 환율 ${fmt(r.fx,1)}</div>`:""}</td>
         <td data-label="현재가">${r.price===null?"-":unit+fmt(r.price,dp)}</td><td data-label="평가액">${won(r.val_krw)}</td>
         <td class="${c}" data-label="손익">${r.pl===null?"-":(r.pl>=0?"+":"-")+unit+fmt(Math.abs(r.pl),dp)}</td>
-        <td class="${c}" data-label="손익률">${r.plpct===null?"-":(r.plpct>=0?"+":"")+fmt(r.plpct,2)+"%"}</td>
+        <td class="${c}" data-label="손익률">${r.plpct===null?"-":(r.plpct>=0?"+":"")+fmt(r.plpct,2)+"%"}${usd&&r.pl_krw!==null&&r.cost_krw?`<div style="font-size:11px">원화 ${r.pl_krw>=0?"+":""}${fmt(r.pl_krw/r.cost_krw*100,2)}%</div>`:""}</td>
         <td class="c-act"><button class="mini-btn edit" onclick="editHolding(${i})">✏️</button> <button class="mini-btn" onclick="delHolding(${i})">삭제</button></td></tr>`;
     });
   });
@@ -1331,6 +1371,7 @@ window.editHolding=(i)=>{
   const tr=document.querySelector('#stock-tbl tr[data-i="'+i+'"]'); if(!tr) return;
   tr.querySelector(".c-qty").innerHTML='<input class="ed-qty" value="'+groupNum(h.qty)+'" style="width:66px;padding:5px;text-align:right">';
   tr.querySelector(".c-avg").innerHTML='<input class="ed-avg" value="'+groupNum(h.avg)+'" style="width:88px;padding:5px;text-align:right">';
+  if(isUsdMarket(h.market)) tr.querySelector(".c-avg").insertAdjacentHTML("beforeend",'<div style="margin-top:4px"><input class="ed-fx" placeholder="산 날 환율" value="'+(h.fx||"")+'" style="width:88px;padding:5px;text-align:right"></div>');
   tr.querySelector(".c-act").innerHTML='<button class="mini-btn save" onclick="saveEdit('+i+')">저장</button> <button class="mini-btn" onclick="loadAsset()">취소</button>';
   attachComma(tr.querySelector(".ed-qty")); attachComma(tr.querySelector(".ed-avg"));
   const q=tr.querySelector(".ed-qty"); if(q){ q.focus(); q.select(); }
@@ -1340,6 +1381,7 @@ window.saveEdit=async(i)=>{
   const q=numVal(tr.querySelector(".ed-qty")), a=numVal(tr.querySelector(".ed-avg"));
   if(isNaN(q)||isNaN(a)){ alert("수량과 평균가를 숫자로 입력해 주세요."); return; }
   holdings[i].qty=q; holdings[i].avg=a;
+  const fe=tr.querySelector(".ed-fx"); if(fe){ const fv=fxNum(fe); if(fv>0) holdings[i].fx=fv; else delete holdings[i].fx; }
   try{ await saveHoldings(); clearErr(); }
   catch(e){ showErr("수정 저장에 실패했어요. 잠시 뒤 다시 시도해 주세요."); return; }
   loadAsset().catch(()=>{});
@@ -1354,12 +1396,13 @@ $("#s-add").onclick=async()=>{
     broker:$("#s-broker").value.trim()||"기타",
     account:$("#s-account").value.trim()||"기타",
     market, code:code, qty, avg};
+  const fxIn=fxNum($("#s-fx")); if(isUsdMarket(market) && fxIn>0) item.fx=fxIn;
   const btn=$("#s-add"); const old=btn.textContent; btn.textContent="저장 중…"; btn.disabled=true;
   holdings.push(item);
   try{
     await saveHoldings();       // 1) 저장 먼저 (파일 기록이라 빠르고 안정적)
     clearErr();
-    ["s-name","s-code","s-qty","s-avg"].forEach(id=>$("#"+id).value="");
+    ["s-name","s-code","s-qty","s-avg","s-fx"].forEach(id=>$("#"+id).value="");
   }catch(e){
     holdings.pop();
     showErr("저장에 실패했어요. 잠시 뒤 다시 [＋ 추가]를 눌러 주세요. ("+e+")");
@@ -1369,10 +1412,13 @@ $("#s-add").onclick=async()=>{
   // 2) 시세는 따로 불러오기 — 느리거나 실패해도 저장은 이미 끝났어요
   loadAsset().catch(()=>{ showErr("저장은 됐어요 ✓ 시세는 잠시 뒤 자동으로 다시 불러올게요."); });
 };
+function isUsdMarket(m){ return m==="미국주식"||m==="암호화폐"; }
+function fxNum(el){ if(!el) return NaN; return parseFloat(String(el.value).replace(/,/g,"")); }
 const codeHints={"코스피":"예: 005930","코스닥":"예: 247540","미국주식":"예: AAPL","암호화폐":"예: BTC","금현물":"코드 없이 비워두세요"};
 $("#s-market").onchange=()=>{ const g=$("#s-market").value==="금현물";
   $("#s-code").placeholder=codeHints[$("#s-market").value]||""; $("#s-code").disabled=g;
-  $("#s-qty").placeholder=g?"그램(g)":"10"; $("#s-avg").placeholder=g?"원/g":"70000"; };
+  $("#s-qty").placeholder=g?"그램(g)":"10"; $("#s-avg").placeholder=g?"원/g":"70000";
+  $("#s-fx-wrap").style.display=isUsdMarket($("#s-market").value)?"":"none"; };
 
 // ===== 자산현황 (가족별 · 세부항목) =====
 let networth={}, nwMonth=(new Date()).toISOString().slice(0,7), nwCatView="전체";
