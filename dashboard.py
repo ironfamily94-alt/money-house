@@ -43,6 +43,10 @@ F_LEDGER = "가계부.json"
 F_NETWORTH = "자산현황.json"
 F_MEMBERS = "가족.json"
 F_MANUAL = "월별자산.json"
+F_EXTRA = "추가기능.json"        # 새 화면용: 회고록·습관·매달 자동입력
+# 새 화면을 먼저 써 보는 아이디 (나머지 회원은 기존 화면 그대로). 모두에게 열 때는 NEW_PAGE_ALL = True
+BETA_USERS = {"8282haja"}
+NEW_PAGE_ALL = False
 DEFAULT_MEMBERS = ["남편", "아내", "자녀"]
 
 # 클라우드 모드: 렌더 등 호스팅은 PORT 환경변수를 줌 → 외부접속(0.0.0.0)으로 실행
@@ -224,7 +228,7 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 USE_REDIS = bool(UPSTASH_URL and UPSTASH_TOKEN)
 _RKEY = {"주식.json": "stock", "가계부.json": "ledger", "자산현황.json": "networth",
-         "가족.json": "members", "월별자산.json": "monthly"}
+         "가족.json": "members", "월별자산.json": "monthly", "추가기능.json": "extra"}
 
 
 def _rkey(name):
@@ -262,6 +266,53 @@ def load_json(name, default):
             return json.load(f)
     except Exception:
         return default
+
+
+def load_strict(name, default):
+    """load_json과 같지만, 저장소에 연결을 못 하면 빈 값 대신 오류를 냅니다 (빈 값으로 덮어쓰는 사고 방지)."""
+    if USE_REDIS:
+        v = _redis_get(name)
+        return json.loads(v) if v else default
+    path = os.path.join(DATA_DIR, name)
+    if not os.path.exists(path):
+        return default
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+_EXTRA_LOCK = threading.Lock()
+
+
+def patch_extra(ops):
+    """바뀐 칸만 고쳐 저장합니다. 폰과 PC가 동시에 써도 서로 지우지 않아요. ops=[{p:[경로], v:값(None이면 삭제)}]"""
+    if not isinstance(ops, list) or len(ops) > 500:
+        raise ValueError("bad ops")
+    for op in ops:
+        p = op.get("p") if isinstance(op, dict) else None
+        if not (isinstance(p, list) and 1 <= len(p) <= 5 and all(isinstance(k, str) and 0 < len(k) <= 80 for k in p)):
+            raise ValueError("bad path")
+    with _EXTRA_LOCK:
+        doc = load_strict(F_EXTRA, {})
+        if not isinstance(doc, dict):
+            doc = {}
+        for op in ops:
+            node, p, v = doc, op["p"], op.get("v")
+            for k in p[:-1]:
+                if not isinstance(node.get(k), dict):
+                    node[k] = {}
+                node = node[k]
+            if v is None:
+                node.pop(p[-1], None)
+            else:
+                node[p[-1]] = v
+        save_json(F_EXTRA, doc)
+
+
+def use_new_page(user, query):
+    """새 화면을 보여줄 사람인지. 주소 끝에 ?old=1 을 붙이면 예전 화면."""
+    if not NEW_PAGE or "old=1" in query:
+        return False
+    return NEW_PAGE_ALL or not MULTI_USER or (user or "") in BETA_USERS
 
 
 def save_json(name, obj):
@@ -1989,6 +2040,13 @@ init();
 </html>"""
 
 
+try:
+    with open(os.path.join(BASE_DIR, "page_new.html"), encoding="utf-8") as _f:
+        NEW_PAGE = _f.read()
+except Exception:
+    NEW_PAGE = ""            # 파일이 없으면 기존 화면으로 동작
+
+
 # --------------------------- 서버 ---------------------------
 class Handler(http.server.BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json"):
@@ -2092,26 +2150,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._login_page()
         elif LOCKED and not self._authed():
             return self._login_page()
+        load = load_strict if "strict=1" in self.path else load_json
         try:
             if p == "/":
                 _uid = (_current_user() or "") if MULTI_USER else ""
                 _uid = "".join(ch for ch in _uid if ch.isalnum() or ch in "_-")
-                page = PAGE.replace("__MULTIUSER__", "1" if MULTI_USER else "0").replace("__USERID__", _uid)
+                base = NEW_PAGE if use_new_page(_uid, self.path.partition("?")[2]) else PAGE
+                page = base.replace("__MULTIUSER__", "1" if MULTI_USER else "0").replace("__USERID__", _uid)
                 self._send(200, page, "text/html")
             elif p == "/api/market":
                 self._json(build_market_cached())
             elif p == "/api/portfolio_live":
                 self._json(compute_portfolio())
             elif p == "/api/portfolio_raw":
-                self._json(load_json(F_STOCK, []))
+                self._json(load(F_STOCK, []))
             elif p == "/api/ledger":
-                self._json(load_json(F_LEDGER, []))
+                self._json(load(F_LEDGER, []))
             elif p == "/api/networth":
-                self._json(migrate_networth(load_json(F_NETWORTH, {})))
+                self._json(migrate_networth(load(F_NETWORTH, {})))
             elif p == "/api/monthly":
-                self._json(load_json(F_MANUAL, {}))
+                self._json(load(F_MANUAL, {}))
             elif p == "/api/members":
-                cfg = load_json(F_MEMBERS, {})
+                cfg = load(F_MEMBERS, {})
                 mem = cfg.get("members") if isinstance(cfg, dict) else None
                 grp = cfg.get("groups") if isinstance(cfg, dict) else None
                 cats = cfg.get("assetCats") if isinstance(cfg, dict) else None
@@ -2121,6 +2181,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "assetCats": cats if isinstance(cats, list) else [],
                             "ledgerCats": lcats if isinstance(lcats, dict) else {},
                             "payStart": cfg.get("payStart") if isinstance(cfg, dict) else None})
+            elif p == "/api/extra":
+                self._json(load_strict(F_EXTRA, {}))
             elif p == "/api/summary":
                 self._json(compute_summary())
             else:
@@ -2156,6 +2218,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": True})
             elif p == "/api/monthly":
                 save_json(F_MANUAL, data if isinstance(data, dict) else {})
+                self._json({"ok": True})
+            elif p == "/api/extra":
+                patch_extra(data)
                 self._json({"ok": True})
             elif p == "/api/members":
                 mem = data.get("members") if isinstance(data, dict) else None
