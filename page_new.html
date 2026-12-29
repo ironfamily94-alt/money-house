@@ -277,6 +277,10 @@
   .kid-stats .stat{padding:15px 16px;} .kid-stats .stat .big{font-size:20px;margin-top:5px;}
   @media (max-width:640px){ .tabs{grid-template-columns:repeat(4,1fr);gap:5px;} .tab{padding:9px 1px;font-size:13px;letter-spacing:-.4px;}
     .kid-stats{grid-template-columns:1fr 1fr;} .kid-stats .stat:first-child{grid-column:1/-1;} }
+  .fx-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line);}
+  .fx-row label{flex:1;display:flex;align-items:center;gap:10px;font-size:15px;min-width:0;cursor:pointer;} .fx-row label small{display:block;color:var(--sub);font-size:12px;margin-top:2px;}
+  .fx-row input[type=checkbox],.fx-auto input{width:20px;height:20px;accent-color:var(--accent);flex:0 0 auto;padding:0;} .fx-row input.a{width:118px;text-align:right;}
+  .fx-auto{display:flex;align-items:center;gap:10px;background:#E9F2D6;border-radius:12px;padding:11px 13px;margin:10px 0;font-size:14px;cursor:pointer;}
 </style>
 </head>
 <body>
@@ -447,7 +451,8 @@
     <div class="box">
       <div class="hint" style="margin:0 0 8px">보험료, 학원비, 월급처럼 매달 같은 돈을 한 번만 적어 두면 그 날짜에 가계부로 들어가요.</div>
       <div id="rec-list"></div>
-      <button class="btn ghost" id="rec-open" style="margin-top:10px">＋ 매달 나가는 돈 등록</button>
+      <div class="chips"><button class="btn" id="fx-open">📥 지난달 고정비 불러오기</button><button class="btn ghost" id="rec-open">＋ 하나씩 등록</button></div>
+      <div id="fx-form" style="display:none;margin-top:12px"></div>
       <div id="rec-form" style="display:none;margin-top:12px">
         <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
           <div class="fld" style="flex:1;min-width:130px"><label>이름</label><input id="rec-name" maxlength="30" placeholder="예: 첫째 영어학원"></div>
@@ -1243,6 +1248,7 @@ window.delLedger=async(i)=>{ if(!confirm("이 내역을 지울까요?")) return;
   const x=ledger.splice(i,1); try{ await saveLedger(); }catch(e){ ledger.splice(i,0,...x); showErr("지우지 못했어요. 잠시 뒤 다시 해 주세요."); } renderLedger(); };
 function renderLedger(){
   $("#cur-month").innerHTML=periodLabelHTML(curMonth);
+  if(fxMonth) fxClose();
   renderManual(); renderRec(); renderBudget();
   const items=ledger.map((e,i)=>({e,i}))
     .filter(x=>periodKey(x.e.date)===curMonth && memberMatch(x.e.member))
@@ -1360,7 +1366,7 @@ function renderRec(){
     exPut([{p:["rec",b.dataset.d],v:null}]); renderRec(); }); }
 function recCats(cur){ const l=catsFor($("#rec-type").value); if(cur&&!l.includes(cur)) l.push(cur);
   $("#rec-cat").innerHTML=l.map(c=>`<option>${escH(c)}</option>`).join(""); if(cur) $("#rec-cat").value=cur; }
-function recOpen(id){ recEdit=id||null; const r=id?extra.rec[id]:{day:1,type:"고정지출"};
+function recOpen(id){ fxClose(); recEdit=id||null; const r=id?extra.rec[id]:{day:1,type:"고정지출"};
   const ms=[...members]; if(r.member&&!ms.includes(r.member)) ms.push(r.member);
   $("#rec-member").innerHTML=ms.map(m=>`<option>${escH(m)}</option>`).join(""); if(r.member) $("#rec-member").value=r.member;
   $("#rec-name").value=r.name||""; setNum("#rec-amt",r.amount); $("#rec-day").value=r.day; $("#rec-type").value=r.type; recCats(r.category);
@@ -1377,6 +1383,52 @@ $("#rec-save").onclick=async()=>{
   if(!old){ const due=recDates(r)[0];
     if(due&&!confirm("이번 달 "+Number(due.d.slice(8))+"일 것도 가계부에 넣을까요?\n\n확인: 지금 넣기\n취소: 다음 달부터 (이미 적어 두셨을 때)")) ops.push({p:["recDone",id+"_"+ym],v:1}); }
   recClose(); await exPut(ops); await applyRecurring(); renderLedger(); };
+
+// ===== 지난달 고정비 불러오기 =====
+let fxItems=[], fxMonth=null;
+function fxClose(){ $("#fx-form").style.display="none"; $("#fx-open").style.display=""; fxItems=[]; fxMonth=null; }
+$("#fx-open").onclick=()=>{
+  const fixed=k=>ledger.filter(e=>e.type==="고정지출"&&e.date&&periodKey(e.date)===k&&memberMatch(e.member));
+  let src=null; for(let i=1;i<=12&&!src;i++) if(fixed(ymAdd(curMonth,-i)).length) src=ymAdd(curMonth,-i);   // 지난달이 비었으면 가장 가까운 달
+  if(!src){ alert("지난 가계부에 ‘고정지출’로 적은 내역이 없어요.\n아래 ‘하나씩 등록’으로 넣어 주세요."); return; }
+  const gap=(Number(curMonth.slice(0,4))-Number(src.slice(0,4)))*12+Number(curMonth.slice(5))-Number(src.slice(5));
+  const now=fixed(curMonth), recs=extra.rec||{};
+  const take=t=>{ const i=now.findIndex(t); return i<0?null:now.splice(i,1)[0]; };
+  const live=e=>!!(e.rid&&recs[e.rid.slice(0,e.rid.lastIndexOf("_"))]);   // 이미 자동 등록된 것인지
+  fxItems=fixed(src).sort((a,b)=>a.date<b.date?-1:1).map(e=>{ const ym=ymAdd(e.date.slice(0,7),gap), [y,m]=ym.split("-").map(Number), day=Number(e.date.slice(8));
+    return {e,day,ym,date:ym+"-"+pad2(Math.min(day,daysInMonth(y,m))),auto:live(e)}; });
+  // 이번 달에 이미 적은 것 찾기: 이름까지 같은 것 먼저, 그다음 금액이 같은 것
+  fxItems.forEach(x=>{ x.has=take(n=>n.category===x.e.category&&n.member===x.e.member&&(n.memo||"")===(x.e.memo||"")); });
+  fxItems.forEach(x=>{ if(!x.has) x.has=take(n=>n.category===x.e.category&&n.member===x.e.member&&Number(n.amount)===Number(x.e.amount)); });
+  // 이미 자동 등록된 항목은 다시 등록하지 않게 (같은 등록 하나당 한 항목씩 짝지음)
+  const rid=e=>e&&live(e)?e.rid.slice(0,e.rid.lastIndexOf("_")):null, pool={...recs};
+  fxItems.forEach(x=>{ const id=rid(x.e)||rid(x.has); if(id){ x.auto=true; delete pool[id]; } });
+  [(r,x)=>r.name===(x.e.memo||x.e.category),(r,x)=>Number(r.amount)===Number((x.has||x.e).amount)].forEach(same=>fxItems.forEach(x=>{ if(x.auto) return;
+    const id=Object.keys(pool).find(k=>pool[k].type==="고정지출"&&pool[k].category===x.e.category&&pool[k].member===x.e.member&&same(pool[k],x)); if(id){ x.auto=true; delete pool[id]; } }));
+  fxMonth=curMonth; const cur=curMonth===todayKey();
+  $("#fx-form").innerHTML=`<div class="hint" style="margin:0 0 6px"><b>${periodShort(src)}</b> 고정비예요. 넣을 것만 체크하고, 금액이 달라졌으면 고쳐 주세요.</div>`
+    +fxItems.map((x,i)=>`<div class="fx-row"><label><input type="checkbox" data-i="${i}" ${x.auto||(x.has&&!cur)?"":"checked"} ${x.auto||(x.has&&!cur)?"disabled":""}><span><b>${escH(x.e.memo||x.e.category)}</b><small>${Number(x.date.slice(5,7))}/${Number(x.date.slice(8))} · ${escH(x.e.member)} · ${escH(x.e.category)}${x.auto?" · 이미 자동으로 들어가요":x.has?(cur?" · 이번 달엔 이미 있어서 자동 등록만 해요":" · 이미 적혀 있어요"):""}</small></span></label>
+      <input class="a" data-comma data-a="${i}" aria-label="금액" value="${groupNum((x.has||x.e).amount)}" ${x.auto?"disabled":""}></div>`).join("")
+    +(cur?`<label class="fx-auto"><input type="checkbox" id="fx-auto" checked><span>다음 달부터는 <b>매달 자동으로</b> 넣기</span></label>`:"")
+    +`<div class="chips"><button class="btn" id="fx-go"></button><button class="btn ghost" id="fx-cancel">취소</button></div>`;
+  recClose(); commaInit($("#fx-form")); $("#fx-form").style.display="block"; $("#fx-open").style.display="none";
+  const isAuto=()=>!!($("#fx-auto")&&$("#fx-auto").checked);
+  const picked=()=>[...$("#fx-form").querySelectorAll("[data-i]:checked:not(:disabled)")].map(c=>{ const x=fxItems[c.dataset.i]; return {...x,amount:numVal($("#fx-form").querySelector(`[data-a="${c.dataset.i}"]`))}; });
+  const sum=()=>{ const a=isAuto(); if(cur) fxItems.forEach((x,i)=>{ if(x.has&&!x.auto) $("#fx-form").querySelector(`[data-i="${i}"]`).disabled=!a; });
+    const p=picked(), nw=p.filter(x=>!x.has);
+    $("#fx-go").textContent=nw.length?`${nw.length}개 넣기 (${won(nw.reduce((t,x)=>t+(x.amount||0),0))})`:p.length?`${p.length}개 자동 등록하기`:"넣을 항목이 없어요"; $("#fx-go").disabled=!p.length; };
+  $("#fx-form").oninput=sum; sum(); $("#fx-cancel").onclick=fxClose;
+  $("#fx-go").onclick=async()=>{ const p=picked(), auto=isAuto();
+    if(p.some(x=>!(x.amount>0))){ alert("금액이 비어 있는 항목이 있어요."); return; }
+    $("#fx-go").disabled=true; const ops=[];
+    const add=[]; p.forEach(x=>{ const r={date:x.date,member:x.e.member,type:"고정지출",category:x.e.category,amount:x.amount,memo:x.e.memo||""};
+      if(auto){ const id=newId(); r.rid=id+"_"+x.ym;
+        ops.push({p:["rec",id],v:{name:x.e.memo||x.e.category,amount:x.amount,day:x.day,type:"고정지출",category:x.e.category,member:x.e.member,start:x.ym}},{p:["recDone",r.rid],v:1}); }
+      if(!x.has) add.push(r); });
+    ledger.push(...add);
+    try{ if(add.length) await saveLedger(); }catch(e){ ledger=ledger.filter(x=>!add.includes(x)); lsSet(LS.ledger,ledger); showErr("저장에 잠깐 실패했어요. 다시 눌러 주세요."); $("#fx-go").disabled=false; return; }
+    if(ops.length) await exPut(ops); clearErr(); fxClose(); renderLedger();
+    alert((add.length?`이번 달에 고정비 ${add.length}개를 넣었어요.\n`:"")+(auto?`${p.length}개는 다음 달부터 자동으로 들어가요.`:"")); }; };
 
 // ===== 습관 달력 =====
 const HB_COLORS=["#83B84E","#F4CB65","#DF6559","#31583C","#8DB7D9"];
