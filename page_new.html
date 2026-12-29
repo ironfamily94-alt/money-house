@@ -265,6 +265,18 @@
     #ledger-tbl tr,#stock-tbl tr{background:#fff;}
     .box{padding:15px;} input,select,textarea,.rt-f textarea{font-size:16px;}
   }
+  .bg-row{padding:11px 0;} .bg-row+.bg-row{border-top:1px solid var(--line);}
+  .bg-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:15px;margin-bottom:6px;}
+  .bg-top b{white-space:nowrap;}
+  .bg-top small{color:var(--sub);font-size:13px;}
+  .bar{height:12px;border-radius:8px;background:#F1EAD6;overflow:hidden;} .bar i{display:block;height:100%;border-radius:8px;background:var(--pea);}
+  .bar.w i{background:var(--yel);} .bar.o i{background:var(--warn);}
+  .bg-note{font-size:13px;color:var(--sub);margin-top:5px;} .bg-note.o{color:#A93A2E;font-weight:700;}
+  .bg-edit{display:flex;align-items:center;gap:8px;padding:6px 0;} .bg-edit span{flex:1;font-size:15px;} .bg-edit input{width:140px;text-align:right;}
+  .kid-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;}
+  .kid-stats .stat{padding:15px 16px;} .kid-stats .stat .big{font-size:20px;margin-top:5px;}
+  @media (max-width:640px){ .tabs{grid-template-columns:repeat(4,1fr);gap:5px;} .tab{padding:9px 1px;font-size:13px;letter-spacing:-.4px;}
+    .kid-stats{grid-template-columns:1fr 1fr;} .kid-stats .stat:first-child{grid-column:1/-1;} }
 </style>
 </head>
 <body>
@@ -286,6 +298,7 @@
     <div class="tab" data-tab="asset">💼 내 주식</div>
     <div class="tab" data-tab="networth">🏦 자산현황</div>
     <div class="tab" data-tab="ledger">📒 가계부</div>
+    <div class="tab" data-tab="kids">🧒 아이 돈</div>
     <div class="tab" data-tab="habit">🌱 습관</div>
     <div class="tab" data-tab="retro">📝 회고</div>
   </div>
@@ -400,6 +413,14 @@
     <div class="hint">자산현황의 <b>투자는 실시간</b>이라 매월 값이 바뀌어요. 여기에 그 달의 총자산·부채를
       직접 적어두면 <b>그 달 숫자로 고정</b>돼서 나중에 비교하기 좋아요. 입력하면 자동 저장돼요.</div>
     <div class="grid stat-grid" id="ledger-stats"></div>
+    <div class="sec-title">🎯 항목별 예산 (가족 전체)</div>
+    <div class="box"><div id="bg-list"></div>
+      <button class="btn ghost" id="bg-open" style="margin-top:10px">예산 정하기</button>
+      <div id="bg-form" style="display:none;margin-top:6px">
+        <div class="hint" style="margin:0 0 6px">한 달에 쓸 금액을 적어 주세요. 비워 두면 예산 없이 지나가요. 한 번 정하면 매달 똑같이 적용돼요.</div>
+        <div id="bg-inputs"></div>
+        <div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="bg-save">저장</button><button class="btn ghost" id="bg-cancel">취소</button></div>
+      </div></div>
     <div class="chart-card" style="margin:14px 0"><h3>월별 수입 vs 지출</h3><div class="chart-scroll" id="l-barchart"></div></div>
     <div class="two" style="margin:14px 0">
       <div class="chart-card"><h3>이 달 수입 구성</h3><div id="l-donut-inc"></div></div>
@@ -447,6 +468,25 @@
       <div class="lf-sum" id="lf-sum"></div>
     </div>
     <div class="tbl-wrap" id="ledger-tbl"></div>
+  </div>
+
+  <!-- 탭 아이 돈 관리 -->
+  <div class="page" id="page-kids">
+    <div class="members" id="kd-tabs"></div>
+    <div id="kd-body" style="display:none">
+      <div class="kid-stats" id="kd-stats"></div>
+      <div class="box"><h3 id="kd-form-t">기록 추가</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+          <div class="fld"><label>날짜</label><input id="kd-date" type="date"></div>
+          <div class="fld" style="flex:1;min-width:170px"><label>종류</label><select id="kd-kind"></select></div>
+          <div class="fld"><label>금액(원)</label><input id="kd-amt" data-comma placeholder="50000" size="9"></div>
+          <div class="fld" style="flex:1;min-width:130px"><label>메모</label><input id="kd-memo" maxlength="40" placeholder="예: 할머니 세뱃돈"></div>
+          <button class="btn" id="kd-add">＋ 추가</button><button class="btn ghost" id="kd-cancel" style="display:none">취소</button></div>
+        <div class="hint" id="kd-kind-hint" style="margin:10px 0 0"></div></div>
+      <div class="box"><h3>🎁 증여 기록 (최근 10년)</h3><div id="kd-gift"></div></div>
+      <div class="box"><h3>기록</h3><div id="kd-log"></div></div>
+      <button class="mini-btn" id="kd-del">이 아이 기록 모두 지우기</button>
+    </div>
   </div>
 
   <!-- 탭5 습관 달력 -->
@@ -1203,7 +1243,7 @@ window.delLedger=async(i)=>{ if(!confirm("이 내역을 지울까요?")) return;
   const x=ledger.splice(i,1); try{ await saveLedger(); }catch(e){ ledger.splice(i,0,...x); showErr("지우지 못했어요. 잠시 뒤 다시 해 주세요."); } renderLedger(); };
 function renderLedger(){
   $("#cur-month").innerHTML=periodLabelHTML(curMonth);
-  renderManual(); renderRec();
+  renderManual(); renderRec(); renderBudget();
   const items=ledger.map((e,i)=>({e,i}))
     .filter(x=>periodKey(x.e.date)===curMonth && memberMatch(x.e.member))
     .sort((a,b)=>(a.e.date<b.e.date?1:-1));
@@ -1377,6 +1417,75 @@ $("#hb-add").onclick=()=>{ const name=$("#hb-name").value.trim(); if(!name){ ale
 const ymAdd=(k,n)=>{ const [y,m]=k.split("-").map(Number); return dstr(new Date(y,m-1+n,1)).slice(0,7); };
 $("#hb-prev").onclick=()=>{ hbMonth=ymAdd(hbMonth,-1); renderHabits(); }; $("#hb-next").onclick=()=>{ hbMonth=ymAdd(hbMonth,1); renderHabits(); };
 
+// ===== 항목별 예산 =====
+const barHTML=(v,max)=>{ const p=max>0?v/max*100:0; return `<div class="bar ${p>100?"o":p>=80?"w":""}"><i style="width:${Math.min(100,p)}%"></i></div>`; };
+function renderBudget(){
+  const b=extra.budget||{}, s=monthSum(curMonth), ks=Object.keys(b).filter(c=>Number(b[c])>0);
+  if(!ks.length){ $("#bg-list").innerHTML=`<div class="empty" style="padding:14px">식비 60만 원처럼 항목마다 한 달 예산을 정해 보세요.</div>`; return; }
+  const row=(n,u,m,extraNote)=>{ const left=m-u; return `<div class="bg-row"><div class="bg-top"><b>${escH(n)}</b><span><b>${won(u)}</b> <small>/ ${won(m)}</small></span></div>${barHTML(u,m)}
+    <div class="bg-note${left<0?" o":""}">${left<0?won(-left)+" 넘었어요":won(left)+" 남았어요"} · ${Math.round(u/m*100)}% 썼어요${extraNote||""}</div></div>`; };
+  const tu=ks.reduce((a,c)=>a+(s.cat[c]||0),0), tm=ks.reduce((a,c)=>a+Number(b[c]),0); let note="";
+  if(curMonth===todayKey()&&tm>tu){ const [ey,em,ed]=dstr(periodRange(curMonth).end).split("-").map(Number), [y,m,d]=localToday().split("-").map(Number);
+    const n=Math.round((Date.UTC(ey,em-1,ed)-Date.UTC(y,m-1,d))/864e5)+1; if(n>0) note=`<br>오늘부터 ${n}일 동안 하루 ${won(Math.floor((tm-tu)/n))}씩 쓸 수 있어요`; }
+  $("#bg-list").innerHTML=(ks.length>1?row("예산 합계",tu,tm,note):"")+ks.sort((x,y)=>(s.cat[y]||0)/b[y]-(s.cat[x]||0)/b[x]).map(c=>row(c,s.cat[c]||0,Number(b[c]),ks.length===1?note:"")).join(""); }
+$("#bg-open").onclick=()=>{ const b=extra.budget||{}, cs=[...new Set([...catsFor("변동지출"),...catsFor("고정지출"),...Object.keys(b)])].filter(c=>c!=="기타").concat("기타");
+  const last=monthSum(ymAdd(curMonth,-1)).cat;
+  $("#bg-inputs").innerHTML=cs.map((c,i)=>`<div class="bg-edit"><span>${escH(c)}${last[c]?` <small style="color:var(--sub);font-size:12px">지난달 ${won(last[c])}</small>`:""}</span><input data-comma data-c="${escH(c)}" aria-label="${escH(c)} 예산" placeholder="0" value="${b[c]?groupNum(b[c]):""}"></div>`).join("");
+  commaInit($("#bg-inputs")); $("#bg-form").style.display="block"; $("#bg-open").style.display="none"; };
+const bgClose=()=>{ $("#bg-form").style.display="none"; $("#bg-open").style.display=""; };
+$("#bg-cancel").onclick=bgClose;
+$("#bg-save").onclick=()=>{ const ops=[]; $("#bg-inputs").querySelectorAll("input").forEach(i=>{ const v=numVal(i), c=i.dataset.c, old=(extra.budget||{})[c];
+    if(v>0){ if(v!==old) ops.push({p:["budget",c],v}); } else if(old) ops.push({p:["budget",c],v:null}); });
+  if(ops.length) exPut(ops); bgClose(); renderBudget(); };
+
+// ===== 아이 돈 관리 =====
+// w: 아이가 가진 돈, a: 아이 계좌에 넣은 돈, g: 증여로 셀 돈
+const KD={allow:{t:"👛 용돈 받음",w:1,a:0},newyear:{t:"🧧 세뱃돈 받음",w:1,a:0},etc:{t:"🎉 축하금·기타 받음",w:1,a:0},spend:{t:"🛍️ 쓴 돈",w:-1,a:0},
+  save:{t:"🐷 아이 돈을 계좌에 저금",w:-1,a:1,h:"세뱃돈이나 용돈을 아이 계좌로 옮길 때 골라요. ‘아이가 가진 돈’에서 빠지고 ‘계좌에 넣은 돈’으로 가요."},
+  gift:{t:"🎁 부모·조부모가 계좌에 넣어 줌",w:0,a:1,g:1,h:"부모님이나 조부모님이 아이 계좌에 넣어 준 돈이에요. 아래 증여 기록에 함께 쌓여요."}};
+let kdCur=null, kdEdit=null;
+function kdSum(id){ const s={w:0,a:0,gift:0}, t=localToday(), from=(Number(t.slice(0,4))-10)+t.slice(4);
+  Object.values((extra.kidLog||{})[id]||{}).forEach(x=>{ const k=KD[x.kind]; if(!k) return; const v=Number(x.amount)||0; s.w+=k.w*v; s.a+=k.a*v; if(k.g&&x.date>from&&x.date<=t) s.gift+=v; }); return s; }
+function kdAge(b){ if(!b) return null; const t=localToday(); return Number(t.slice(0,4))-Number(b.slice(0,4))-(t.slice(5)<b.slice(5)?1:0); }
+function kdReset(){ kdEdit=null; $("#kd-date").value=localToday(); $("#kd-amt").value=""; $("#kd-memo").value=""; $("#kd-form-t").textContent="기록 추가"; $("#kd-add").textContent="＋ 추가"; $("#kd-cancel").style.display="none"; }
+function kdHint(){ $("#kd-kind-hint").textContent=KD[$("#kd-kind").value].h||""; }
+$("#kd-kind").innerHTML=Object.entries(KD).map(([k,x])=>`<option value="${k}">${x.t}</option>`).join(""); $("#kd-kind").onchange=kdHint;
+function renderKids(){
+  const kids=Object.entries(extra.kids||{}).sort((a,b)=>(a[1].ts||0)-(b[1].ts||0));
+  if(!kids.some(k=>k[0]===kdCur)){ kdCur=kids.length?kids[0][0]:null; kdReset(); }
+  $("#kd-tabs").innerHTML=kids.map(([id,k])=>`<button class="mbtn${id===kdCur?" active":""}" data-k="${escH(id)}">${escH(k.name)}</button>`).join("")+`<button class="mbtn add" id="kd-new">＋ 아이 추가</button>`
+    +(kids.length?"":`<div class="empty" style="width:100%">‘＋ 아이 추가’를 눌러 아이 이름부터 적어 주세요.<br>아이별로 용돈·세뱃돈·계좌에 넣은 돈을 모아 볼 수 있어요.</div>`);
+  $("#kd-tabs").querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{ if(b.dataset.k!==kdCur){ kdCur=b.dataset.k; kdReset(); } renderKids(); });
+  $("#kd-new").onclick=()=>{ const name=(prompt("아이 이름을 적어 주세요.\n(가족 보기에 있는 이름과 똑같이 적으면 아이 주식도 같이 보여요: "+members.join(", ")+")")||"").trim().slice(0,20); if(!name) return;
+    if(kids.some(k=>k[1].name===name)){ alert("이미 있는 이름이에요."); return; }
+    const id=newId(); exPut([{p:["kids",id],v:{name,ts:Date.now()}}]); kdCur=id; kdReset(); renderKids(); };
+  $("#kd-body").style.display=kdCur?"":"none"; if(!kdCur) return;
+  const kid=extra.kids[kdCur], s=kdSum(kdCur), st=(liveCache.rows||[]).filter(r=>r.member===kid.name&&r.val_krw!=null);
+  const sv=st.reduce((a,r)=>a+r.val_krw,0), sc=st.reduce((a,r)=>a+(r.cost_krw||0),0);
+  $("#kd-stats").innerHTML=`<div class="stat"><div class="lab">아이 주식 (실시간)</div>${st.length?`<div class="big">${won(sv)}</div><div class="sub"><span class="${cls(sv-sc)}">${sv>=sc?"+":"-"}${won(Math.abs(sv-sc))}${sc?` (${sv>=sc?"+":""}${((sv-sc)/sc*100).toFixed(1)}%)`:""}</span></div>`:`<div class="sub">‘내 주식’에 가족을 “${escH(kid.name)}”(으)로 등록하면 나와요</div>`}</div>
+    <div class="stat"><div class="lab">계좌에 넣은 돈</div><div class="big">${won(s.a)}</div></div>
+    <div class="stat"><div class="lab">아이가 가진 돈</div><div class="big ${s.w<0?"down":""}">${won(s.w)}</div>${s.w<0?`<div class="sub">쓴 돈이 받은 돈보다 많아요. 빠진 기록이 있는지 봐 주세요.</div>`:""}</div>`;
+  const age=kdAge(kid.birth), adult=age!==null&&age>=19, lim=adult?50000000:20000000, left=lim-s.gift;
+  $("#kd-gift").innerHTML=`<div class="bg-top"><b>${won(s.gift)}</b><small>세금 없이 줄 수 있는 돈 ${won(lim)} (${adult?"성인":"미성년"})</small></div>${barHTML(s.gift,lim)}
+    <div class="bg-note${left<0?" o":""}">${left<0?won(-left)+" 넘었어요. 증여세가 나올 수 있으니 확인해 보세요.":"앞으로 "+won(left)+" 더 줄 수 있어요."}</div>
+    <div class="fld" style="margin-top:12px;max-width:200px"><label>생일 (성인이 되면 한도가 바뀌어요)</label><input id="kd-birth" type="date" value="${escH(kid.birth||"")}"></div>
+    <div class="hint" style="margin:12px 0 0">부모님·조부모님이 준 돈을 <b>10년 동안 모두 합쳐서</b> 계산해요. 여기 적은 기록만으로 셈한 참고용이라, 신고 전에는 국세상담센터(126)에 꼭 확인해 주세요. 신고는 돈을 준 달의 마지막 날부터 3개월 안에 해요.<br>
+      출처: <a href="https://www.law.go.kr/법령/상속세및증여세법/제53조" target="_blank" rel="noopener" style="color:var(--accent)">상속세 및 증여세법 제53조</a> · <a href="https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=2339&cntntsId=7727" target="_blank" rel="noopener" style="color:var(--accent)">국세청 신고기한</a> (2026년 12월 확인)</div>`;
+  $("#kd-birth").onchange=e=>{ const v=e.target.value; if(v&&v<"1900") return;   // 연도를 아직 다 안 쓴 상태
+    exPut([{p:["kids",kdCur,"birth"],v:v||null}]); renderKids(); };
+  const log=Object.entries((extra.kidLog||{})[kdCur]||{}).sort((a,b)=>a[1].date<b[1].date?1:a[1].date>b[1].date?-1:(b[1].ts||0)-(a[1].ts||0));
+  $("#kd-log").innerHTML=log.map(([id,x])=>{ const k=KD[x.kind]||KD.etc; return `<div class="rec-item"><span class="d">${escH(x.date)}</span><span class="n"><b>${k.t}</b>${x.memo?`<small>${escH(x.memo)}</small>`:""}</span>
+    <b class="${k.w<0&&!k.a?"down":"up"}">${k.w<0&&!k.a?"-":k.a&&k.w?"":"+"}${won(x.amount)}</b><button class="mini-btn edit" data-e="${escH(id)}">수정</button><button class="mini-btn" data-d="${escH(id)}">삭제</button></div>`; }).join("")||`<div class="empty" style="padding:14px">아직 기록이 없어요.</div>`;
+  $("#kd-log").querySelectorAll("[data-e]").forEach(b=>b.onclick=()=>{ const x=extra.kidLog[kdCur][b.dataset.e]; kdEdit=b.dataset.e; $("#kd-date").value=x.date; $("#kd-kind").value=x.kind; setNum("#kd-amt",x.amount); $("#kd-memo").value=x.memo||"";
+    $("#kd-form-t").textContent="기록 수정"; $("#kd-add").textContent="✔ 수정 저장"; $("#kd-cancel").style.display=""; kdHint(); $("#kd-form-t").scrollIntoView({behavior:"smooth",block:"center"}); });
+  $("#kd-log").querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{ if(!confirm("이 기록을 지울까요?")) return; if(kdEdit===b.dataset.d) kdReset(); exPut([{p:["kidLog",kdCur,b.dataset.d],v:null}]); renderKids(); }); }
+$("#kd-add").onclick=()=>{ const date=$("#kd-date").value, amount=numVal("#kd-amt"); if(!date||!(amount>0)){ alert("날짜와 금액을 적어 주세요."); return; }
+  const id=kdEdit||newId(), old=kdEdit?((extra.kidLog||{})[kdCur]||{})[kdEdit]:null;
+  exPut([{p:["kidLog",kdCur,id],v:{date,kind:$("#kd-kind").value,amount,memo:$("#kd-memo").value.trim(),ts:(old&&old.ts)||Date.now()}}]); kdReset(); renderKids(); };
+$("#kd-cancel").onclick=()=>kdReset();
+$("#kd-del").onclick=()=>{ const n=extra.kids[kdCur].name; if(!confirm("‘"+n+"’의 용돈·증여 기록을 모두 지울까요?\n되돌릴 수 없어요. (내 주식에 등록한 주식은 그대로예요)")) return;
+  exPut([{p:["kids",kdCur],v:null},{p:["kidLog",kdCur],v:null}]); kdCur=null; renderKids(); };
+
 // ===== 월말 회고 =====
 let rtMonth=null, rtTimer=null, rtPend={};
 const MOODS=[["😍","최고예요"],["😊","만족해요"],["😐","보통이에요"],["😥","아쉬워요"],["😭","힘들었어요"]];
@@ -1398,6 +1507,8 @@ function coach(key){
     const up=df[0], dn=df[df.length-1];
     if(up&&up[1]>0) out.push(`가장 늘어난 건 <b>${escH(up[0])}</b>, ${won(up[1])} 늘었어요.`);
     if(dn&&dn[1]<0) out.push(`가장 줄어든 건 <b>${escH(dn[0])}</b>, ${won(-dn[1])} 줄였어요 👍`); }
+  const bd=extra.budget||{}; Object.keys(bd).forEach(c=>{ const u=cur.cat[c]||0; if(u>bd[c]) out.push(`<b>${escH(c)}</b> 예산을 ${won(u-bd[c])} 넘었어요.`); });
+  const bk=Object.keys(bd); if(!ongoing&&bk.length&&bk.every(c=>(cur.cat[c]||0)<=bd[c])) out.push("정해 둔 예산을 <b>모두 지켰어요</b> 🎉");
   const top=Object.entries(cur.cat).sort((a,b)=>b[1]-a[1])[0];
   if(top&&cur.exp>0) out.push(`돈이 가장 많이 나간 곳은 <b>${escH(top[0])}</b>, 전체 지출의 ${Math.round(top[1]/cur.exp*100)}%예요.`);
   const t=noSpend(); let ns=0; for(let d=start;d<=end;d=dayAdd(d,1)) if(t(d)) ns++;
@@ -1437,7 +1548,7 @@ document.querySelectorAll(".tab").forEach(t=>{ t.onclick=()=>{
   document.querySelectorAll(".page").forEach(x=>x.classList.remove("active"));
   t.classList.add("active"); $("#page-"+t.dataset.tab).classList.add("active");
   curTab=t.dataset.tab;
-  $("#member-bar").style.display = (curTab==="market"||curTab==="habit"||curTab==="retro") ? "none" : "flex";
+  $("#member-bar").style.display = (curTab==="market"||curTab==="kids"||curTab==="habit"||curTab==="retro") ? "none" : "flex";
   refresh(); }; });
 // 화면을 숨기거나(폰에서 다른 앱으로 전환) 창을 닫기 직전에도 밀린 저장을 마무리
 document.addEventListener("visibilitychange",()=>{ if(document.hidden) flushSaves(); else if(curTab==="market"||curTab==="asset") refresh(true); });
@@ -1549,6 +1660,7 @@ async function refresh(silent){
     else if(curTab==="asset") await loadAsset();
     else if(curTab==="networth"){ await ensureLive(); renderNetworth(); }
     else if(curTab==="ledger"){ renderLedger(); }
+    else if(curTab==="kids"){ if(!$("#kd-date").value) kdReset(); renderKids(); await Promise.all([loadExtra(),ensureLive()]); if(curTab==="kids") renderKids(); }
     else if(curTab==="habit"){ renderHabits(); await loadExtra(); if(curTab==="habit") renderHabits(); }
     else if(curTab==="retro"){ if(!extraOK) await loadExtra(); renderRetro(); }
   }catch(e){ if(!silent) showErr("데이터를 불러오지 못했어요. 인터넷 연결을 확인하고 잠시 뒤 새로고침(F5) 해주세요. ("+e+")"); }
@@ -1578,7 +1690,7 @@ async function importData(file){
   if(d.ledgerCats&&typeof d.ledgerCats==="object") ledgerCats=d.ledgerCats;
   if(Number(d.payStart)>=1&&Number(d.payStart)<=28) payStart=Number(d.payStart);
   try{ await Promise.all([saveHoldings(),saveLedger(),saveNetworth(),saveManual(),saveMembers()]); }catch(e){}
-  if(d.extra&&typeof d.extra==="object") await exPut(["retro","habits","marks","rec","recDone"].map(k=>({p:[k],v:d.extra[k]||null})));
+  if(d.extra&&typeof d.extra==="object") await exPut(["retro","habits","marks","rec","recDone","budget","kids","kidLog"].map(k=>({p:[k],v:d.extra[k]||null})));
   alert("불러오기 완료! 🎉 화면을 새로 불러올게요.");
   location.reload();
 }
