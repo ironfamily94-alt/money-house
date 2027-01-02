@@ -2139,6 +2139,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.split("?")[0]
+        if p == "/ping":                     # 잠들지 않게 스스로 부르는 주소 (자료 없음)
+            return self._send(200, "ok", "text/plain")
         if MULTI_USER:
             if p == "/logout":
                 return self._logout()
@@ -2259,8 +2261,25 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
+# 무료 서버(렌더)는 15분 동안 접속이 없으면 잠들어서, 10분마다 자기 주소를 한 번 불러 깨어 있게 함.
+# 끄려면 렌더 환경변수에 KEEP_AWAKE=0
+KEEP_AWAKE_SEC = 600
+
+
+def keep_awake(url):
+    while True:
+        time.sleep(KEEP_AWAKE_SEC)
+        try:
+            http_get(url + "/ping", timeout=30)
+        except Exception:
+            pass                             # 한 번 실패해도 다음 차례에 다시 시도
+
+
 def main():
     if CLOUD:
+        ext = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+        if ext and os.environ.get("KEEP_AWAKE", "1") != "0":
+            threading.Thread(target=keep_awake, args=(ext,), daemon=True).start()
         # 클라우드(렌더 등): 외부 접속 허용(0.0.0.0). 비밀번호는 APP_PASSWORD 있을 때만.
         host = "0.0.0.0"
         port = int(os.environ.get("PORT", "7860"))
