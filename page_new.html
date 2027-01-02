@@ -288,6 +288,10 @@
   .im-scroll{overflow:auto;max-height:380px;border:1px solid var(--line);border-radius:12px;margin:10px 0;} .im-scroll table{font-size:13px;min-width:max-content;} .im-scroll td,.im-scroll th{padding:7px 9px;white-space:nowrap;text-align:left;max-width:190px;overflow:hidden;text-overflow:ellipsis;} .im-scroll select{font-size:13px;padding:6px;}
   .gl-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline;margin-bottom:8px;} .gl-top h3{margin:0;} .gl-pct{font-size:20px;font-weight:800;color:var(--accent);}
   #ye-img{display:block;width:100%;max-width:460px;margin:0 auto;border-radius:18px;border:1px solid var(--line);}
+/* 저장된 최신 자료를 받기 전에는 덮어쓸 위험이 있는 칸만 잠깐 막음 */
+body.syncing #member-add,body.syncing #group-add,body.syncing .mx,body.syncing .pay-set,body.syncing #ma-total,body.syncing #ma-debt,body.syncing #fx-open,body.syncing #im-pick,body.syncing #l-cat-add,body.syncing #l-cat-del{pointer-events:none;opacity:.55}
+.sync-note{display:none;text-align:center;font-size:13px;color:var(--sub);margin:4px 0 8px}
+body.syncing .sync-note{display:block}
 </style>
 </head>
 <body>
@@ -404,6 +408,7 @@
 
   <!-- 탭4 가계부 -->
   <div class="page" id="page-ledger">
+    <div class="sync-note">최신 내역을 확인하고 있어요…</div>
     <div class="pay-set">
       <span class="pl">💰 월급 시작일</span>
       <select id="pay-start"></select>
@@ -650,7 +655,7 @@ const _LSP=(window.MULTIUSER&&window.MYUID)?("u_"+window.MYUID+"_"):"";
 const LS={holdings:_LSP+"awm_holdings_v1", ledger:_LSP+"awm_ledger_v1", networth:_LSP+"awm_networth_v1", members:_LSP+"awm_members_v1", groups:_LSP+"awm_groups_v1", cats:_LSP+"awm_cats_v1", manual:_LSP+"awm_manual_v1", lcats:_LSP+"awm_lcats_v1", paystart:_LSP+"awm_paystart_v1", market:_LSP+"awm_market_v1"};
 function lsGet(k){ try{ const v=localStorage.getItem(k); return v==null?null:JSON.parse(v); }catch(e){ return null; } }
 function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ return false; } }
-const srvOK={};
+const srvOK={}, srvEmpty={};
 function needOK(k){ if(!srvOK[k]){ showErr("저장된 자료를 아직 못 불러왔어요. 화면을 새로고침한 뒤 다시 해 주세요."); throw new Error("자료를 못 불러옴"); } }
 let serverSaveFailed=false;
 function markSaveFail(){ serverSaveFailed=true; const w=$("#save-warn"); if(w) w.style.display="block"; }
@@ -832,7 +837,7 @@ async function loadMarket(silent){
 
 // ===== 종합(내 주식) =====
 let holdings=[], liveCache={total_krw:0};
-async function loadHoldings(){ const srv=await fetchJSON("/api/portfolio_raw?strict=1").catch(()=>undefined); srvOK.holdings=srv!==undefined;
+async function loadHoldings(){ const srv=await fetchJSON("/api/portfolio_raw?strict=1").catch(()=>undefined); srvOK.holdings=srv!==undefined; srvEmpty.holdings=srv!==undefined&&!(srv&&srv.length);
   const bak=lsGet(LS.holdings);
   if(srv&&srv.length) holdings=srv;            // 서버에 자료 있으면 우선(폰·PC 동기화)
   else if(bak&&bak.length) holdings=bak;        // 서버 비었으면 백업(→ 아래 restore가 서버로 올림)
@@ -1009,7 +1014,7 @@ async function removeNwCat(c){
   nwCats=nwCats.filter(x=>x!==c); if(nwCatView===c) nwCatView="전체";
   await saveMembers(); renderNetworth();
 }
-async function loadNetworth(){ const srv=await fetchJSON("/api/networth?strict=1").catch(()=>undefined); srvOK.networth=srv!==undefined;
+async function loadNetworth(){ const srv=await fetchJSON("/api/networth?strict=1").catch(()=>undefined); srvOK.networth=srv!==undefined; srvEmpty.networth=srv!==undefined&&!(srv&&Object.keys(srv).length);
   const bak=lsGet(LS.networth);
   if(srv&&Object.keys(srv).length) networth=srv;
   else if(bak&&Object.keys(bak).length) networth=bak;
@@ -1202,7 +1207,7 @@ $("#l-cat-del").onclick=async()=>{
   if(!confirm("‘"+name+"’ 분류를 목록에서 지울까요?\n(이미 적어둔 내역은 그대로 남아요)")) return;
   ledgerCats[t]=(ledgerCats[t]||[]).filter(c=>c!==name);
   await saveMembers(); fillCats(); };
-async function loadLedger(){ const srv=await fetchJSON("/api/ledger?strict=1").catch(()=>undefined); srvOK.ledger=srv!==undefined;
+async function loadLedger(){ const srv=await fetchJSON("/api/ledger?strict=1").catch(()=>undefined); srvOK.ledger=srv!==undefined; srvEmpty.ledger=srv!==undefined&&!(srv&&srv.length);
   const bak=lsGet(LS.ledger);
   if(srv&&srv.length) ledger=srv;
   else if(bak&&bak.length) ledger=bak;
@@ -1214,7 +1219,7 @@ async function saveLedger(){ needOK("ledger");  lsSet(LS.ledger, ledger);
   catch(e){ markSaveFail(); throw e; } }
 // ---- 이 달 자산 기록 (직접 입력 · 월별 고정) ----
 let manualAssets={};
-async function loadManual(){ const srv=await fetchJSON("/api/monthly?strict=1").catch(()=>undefined); srvOK.manual=srv!==undefined;
+async function loadManual(){ const srv=await fetchJSON("/api/monthly?strict=1").catch(()=>undefined); srvOK.manual=srv!==undefined; srvEmpty.manual=srv!==undefined&&!(srv&&Object.keys(srv).length);
   const bak=lsGet(LS.manual);
   if(srv&&Object.keys(srv).length) manualAssets=srv;
   else if(bak&&Object.keys(bak).length) manualAssets=bak;
@@ -1247,9 +1252,12 @@ function shiftMonth(delta){ let[y,m]=curMonth.split("-").map(Number); m+=delta;
   if(m<1){m=12;y--;} if(m>12){m=1;y++;} curMonth=`${y}-${String(m).padStart(2,"0")}`; renderLedger(); }
 $("#prev-m").onclick=()=>shiftMonth(-1); $("#next-m").onclick=()=>shiftMonth(1);
 let editingLedgerIdx=null;
+// 최신 내역을 받기 전에 누른 수정·삭제는, 받은 뒤 같은 내역을 다시 찾아서 처리 (순서가 바뀌어도 엉뚱한 줄을 건드리지 않게)
+let ledReady=Promise.resolve();
+async function ledIdx(i){ if(srvOK.ledger) return i; const k=JSON.stringify(ledger[i]); await ledReady; return ledger.findIndex(e=>JSON.stringify(e)===k); }
 function cancelLedgerEdit(){ editingLedgerIdx=null; $("#l-add").textContent="＋ 추가";
   $("#l-cancel").style.display="none"; $("#l-amt").value=""; $("#l-memo").value=""; }
-window.editLedger=(i)=>{ const e=ledger[i]; if(!e) return;
+window.editLedger=async(i)=>{ i=await ledIdx(i); const e=ledger[i]; if(!e) return;
   $("#l-date").value=e.date||$("#l-date").value;
   if([...$("#l-member").options].some(o=>o.value===(e.member||""))) $("#l-member").value=e.member||"";
   $("#l-type").value=e.type||"변동지출"; fillCats();
@@ -1263,6 +1271,7 @@ $("#l-cancel").onclick=cancelLedgerEdit;
 $("#l-add").onclick=async()=>{
   const date=$("#l-date").value, amt=numVal("#l-amt");
   if(!date||isNaN(amt)){ alert("날짜와 금액을 입력해 주세요."); return; }
+  if(!srvOK.ledger){ const b=$("#l-add"); b.disabled=true; await ledReady; b.disabled=false; }
   const rec={...(editingLedgerIdx!==null&&ledger[editingLedgerIdx].rid?{rid:ledger[editingLedgerIdx].rid}:{}), date, member:$("#l-member").value, type:$("#l-type").value,
     category:$("#l-cat").value, amount:amt, memo:$("#l-memo").value.trim()};
   if(editingLedgerIdx!==null){
@@ -1278,6 +1287,7 @@ $("#l-add").onclick=async()=>{
 };
 window.delLedger=async(i)=>{ if(!confirm("이 내역을 지울까요?")) return;
   if(editingLedgerIdx!==null) cancelLedgerEdit();
+  i=await ledIdx(i); if(i<0) return;
   const x=ledger.splice(i,1); try{ await saveLedger(); }catch(e){ ledger.splice(i,0,...x); showErr("지우지 못했어요. 잠시 뒤 다시 해 주세요."); } renderLedger(); };
 function renderLedger(){
   $("#cur-month").innerHTML=periodLabelHTML(curMonth);
@@ -1339,7 +1349,7 @@ function renderLedger(){
   // 표
   let html=`<table><thead><tr><th class="l">날짜</th><th class="l">가족</th><th class="l">구분</th><th class="l">분류</th>
     <th class="l">메모</th><th>금액</th><th></th></tr></thead><tbody>`;
-  if(shown.length===0){ html+=`<tr><td colspan="7" class="empty">${items.length?"이 조건에 맞는 내역이 없어요.":"이 달 내역이 없어요. 위에서 추가해 보세요."}</td></tr>`; }
+  if(shown.length===0){ html+=`<tr><td colspan="7" class="empty">${items.length?"이 조건에 맞는 내역이 없어요.":srvOK.ledger===undefined?"불러오는 중이에요…":"이 달 내역이 없어요. 위에서 추가해 보세요."}</td></tr>`; }
   shown.forEach(x=>{ const e=x.e; const c=e.type==="수입"?"up":"down";
     html+=`<tr><td class="l ldate">${e.date}</td><td class="l" data-label="가족">${e.member||"공용"}</td>
       <td class="l" data-label="구분"><span class="pill ${e.type}">${e.type}</span></td>
@@ -1842,7 +1852,7 @@ function currentMembers(){
 function isAggregateScope(){ return curMember==="전체" || groups.some(g=>g.name===curMember); }
 function memberMatch(m){ if(curMember==="전체") return true; return currentMembers().includes(m||"공용"); }
 // 가족 관리
-async function loadMembers(){ const d=await fetchJSON("/api/members?strict=1").catch(()=>undefined); srvOK.members=d!==undefined;
+async function loadMembers(){ const d=await fetchJSON("/api/members?strict=1").catch(()=>undefined); srvOK.members=d!==undefined; srvEmpty.members=d!==undefined&&!(d&&d.members&&d.members.length);
   const srvM=(d&&d.members&&d.members.length)?d.members:null;
   const srvG=(d&&Array.isArray(d.groups))?d.groups:null;
   const srvC=(d&&Array.isArray(d.assetCats)&&d.assetCats.length)?d.assetCats:null;
@@ -1919,18 +1929,13 @@ async function ensureLive(){ try{ liveCache=await fetchJSON("/api/portfolio_live
 // 서버가 자료를 잃었을 때만(불러오기 성공 + 서버가 비어있음 + 백업엔 자료 있음) 백업을 서버에 되살림.
 // 불러오기가 '실패'한 경우엔 서버 상태를 모르니 절대 덮어쓰지 않음.
 async function restoreServerIfLost(){
-  try{
-    const sh=await fetchJSON("/api/portfolio_raw?strict=1").catch(()=>undefined);
-    if(sh!==undefined && !(sh&&sh.length) && holdings&&holdings.length) await saveHoldings().catch(()=>{});
-    const sl=await fetchJSON("/api/ledger?strict=1").catch(()=>undefined);
-    if(sl!==undefined && !(sl&&sl.length) && ledger&&ledger.length) await saveLedger().catch(()=>{});
-    const sn=await fetchJSON("/api/networth?strict=1").catch(()=>undefined);
-    if(sn!==undefined && !(sn&&Object.keys(sn).length) && networth&&Object.keys(networth).length) await saveNetworth().catch(()=>{});
-    const sm=await fetchJSON("/api/members?strict=1").catch(()=>undefined);
-    if(sm!==undefined && !(sm&&sm.members&&sm.members.length) && members&&members.length) await saveMembers().catch(()=>{});
-    const sma=await fetchJSON("/api/monthly?strict=1").catch(()=>undefined);
-    if(sma!==undefined && !(sma&&Object.keys(sma).length) && Object.keys(manualAssets).length) await saveManual().catch(()=>{});
-  }catch(e){}
+  const jobs=[];
+  if(srvEmpty.holdings && holdings&&holdings.length) jobs.push(saveHoldings());
+  if(srvEmpty.ledger && ledger&&ledger.length) jobs.push(saveLedger());
+  if(srvEmpty.networth && networth&&Object.keys(networth).length) jobs.push(saveNetworth());
+  if(srvEmpty.members && members&&members.length) jobs.push(saveMembers());
+  if(srvEmpty.manual && Object.keys(manualAssets).length) jobs.push(saveManual());
+  await Promise.allSettled(jobs);
 }
 async function refresh(silent){
   try{ if(!silent) clearErr();
@@ -1990,15 +1995,36 @@ function setupPayStart(){
 function updatePayHint(){ const h=$("#pay-hint"); if(!h) return;
   h.textContent = payStart<=1 ? "(매월 1일~말일 · 달력 기준)"
     : `(매월 ${payStart}일 ~ 다음달 ${payStart-1}일 · 이 기준은 자산현황에도 적용돼요)`; }
+// 이 기기에 남아 있는 지난번 자료를 먼저 채움 (서버를 기다리지 않고 바로 보이게)
+function showSaved(){
+  const m=lsGet(LS.members); if(m&&m.length){ members=m; groups=lsGet(LS.groups)||[];
+    const c=lsGet(LS.cats); if(c&&c.length) nwCats=c; ledgerCats=lsGet(LS.lcats)||{}; }
+  const ps=Number(lsGet(LS.paystart)); if(ps>=1&&ps<=28) payStart=ps;
+  const l=lsGet(LS.ledger); if(l&&l.length) ledger=l;
+  const ma=lsGet(LS.manual); if(ma) manualAssets=ma;
+}
 async function init(){
   $("#l-date").value=localToday();
   commaInit();
-  await loadMembers(); renderMemberBar(); fillCats();
+  document.body.classList.add("syncing");
+  showSaved(); renderMemberBar(); fillCats();
   curMonth=todayKey(); nwMonth=todayKey(); setupPayStart();
-  await Promise.all([loadHoldings(),loadNetworth(),loadLedger(),loadManual(),loadExtra(),ensureLive()]).catch(()=>{});
+  const m0=curMonth, n0=nwMonth;
+  if(curTab==="ledger") renderLedger();
+  // 시세는 따로 받음 → 가계부가 주식·지수를 기다리지 않음
+  loadMarket().catch(e=>showErr("시장 데이터를 불러오지 못했어요. ("+e+")"));
+  ensureLive();
+  // 저장된 자료는 한꺼번에 요청
+  ledReady=loadLedger();
+  await Promise.all([loadMembers(),ledReady,loadManual(),loadHoldings(),loadNetworth(),loadExtra()]).catch(()=>{});
+  const lm=$("#l-member").value; renderMemberBar(); if(members.includes(lm)) $("#l-member").value=lm; fillCats();
+  if(curMonth===m0) curMonth=todayKey(); if(nwMonth===n0) nwMonth=todayKey(); setupPayStart();   // 보던 달은 그대로
+  document.body.classList.remove("syncing");
+  if(!srvOK.ledger||!srvOK.members) showErr("저장된 자료를 아직 못 불러왔어요. 잠시 뒤 새로고침해 주세요.");
+  const ae=document.activeElement, typing=ae&&/INPUT|TEXTAREA/.test(ae.tagName)&&curTab!=="ledger"&&curTab!=="networth";   // 쓰던 글은 지우지 않음
+  if(curTab!=="market"&&!typing) refresh(true);
   await restoreServerIfLost();
-  await applyRecurring(); if(curTab!=="market") refresh();
-  await loadMarket().catch(e=>showErr("시장 데이터를 불러오지 못했어요. ("+e+")"));
+  if(await applyRecurring() && curTab==="ledger") renderLedger();
   setInterval(()=>{ if(curTab==="market"||curTab==="asset") refresh(true); }, 15000);
 }
 init();
